@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Enough</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef3f2;--card:#fff;--ink:#14302f;--soft:#52696a;--accent:#1f6f6a;--on:#fff;--warn:#f6d27a}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1e1e;--card:#183030;--ink:#e6f0ee;--soft:#9db5b3;--accent:#7cc9bf;--on:#0f1e1e;--warn:#6b5215}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0 auto;max-width:760px;padding:env(safe-area-inset-top) 16px calc(24px + env(safe-area-inset-bottom));background:var(--bg);color:var(--ink);font:17px/1.4 ui-rounded,system-ui,sans-serif}
+button,input,textarea{font:inherit;color:inherit;border-radius:10px;border:1px solid var(--soft);background:var(--card);padding:10px 14px}
+input:not([type=range]),textarea{width:100%}label{display:block;margin:14px 0}
+.go{background:var(--accent);color:var(--on);border-color:var(--accent)}button:disabled{opacity:.4}
+header,.row{display:flex;gap:8px;align-items:center;margin:12px 0}header b{font-size:28px;flex:1}
+#bar{height:10px;border-radius:5px;background:var(--card);overflow:hidden}#fill{height:100%;background:var(--accent)}
+#warn{background:var(--warn);padding:10px;border-radius:10px;position:sticky;top:env(safe-area-inset-top);z-index:2}
+.v{display:flex;gap:12px;width:100%;text-align:left;margin:8px 0;padding:8px;border:0}
+.v img{width:128px;aspect-ratio:16/9;object-fit:cover;border-radius:6px}.v small{display:block;color:var(--soft)}
+#stage{position:relative;aspect-ratio:16/9;background:#000}#stage iframe{width:100%;height:100%;border:0}
+#cover{position:absolute;inset:0;width:100%;border:0;border-radius:0;background:#14302f;color:#fff}
+#seek{flex:1}
+.full{position:fixed;inset:0;z-index:5;background:var(--bg);display:flex;flex-direction:column;justify-content:center;align-items:center;gap:16px;padding:24px;text-align:center}
+.full h1{margin:0}
+</style></head><body>
+<header><b id="left">–</b><button id="home">Home</button><button id="gear">Settings</button></header>
+<div id="bar"><div id="fill"></div></div>
+<p id="warn" role="alert" hidden></p>
+
+<main id="browse">
+ <div class="row"><input id="q" type="search" placeholder="Search YouTube"><button id="find" class="go">Search</button></div>
+ <h2 id="heading"></h2><div id="list"></div>
+</main>
+
+<main id="watch" hidden>
+ <div id="stage"><div id="player"></div><button id="cover" hidden>Paused. Tap to resume</button></div>
+ <div class="row"><button id="back10">−10s</button><input id="seek" type="range" min="0" value="0" aria-label="Seek"><button id="fwd10">+10s</button></div>
+ <div class="row"><button id="pp">Pause</button><span id="pos"></span></div>
+ <h3 id="vtitle"></h3>
+</main>
+
+<main id="settings" hidden>
+ <h2>Settings</h2>
+ <p id="note"></p>
+ <label>YouTube API key (saves right away)<input id="key" type="password" autocomplete="off"></label>
+ <label>Channels, one @handle per line<textarea id="channels" rows="5"></textarea></label>
+ <label>Daily limit (minutes)<input id="limit" type="number" min="1" max="600"></label>
+ <label>Opening pause (seconds)<input id="pause" type="number" min="0" max="60"></label>
+ <label>One-time extension (seconds, up to 120)<input id="ext" type="number" min="0" max="120"></label>
+ <button id="save" class="go">Save settings</button>
+</main>
+
+<div id="modal" class="full" hidden><h1 id="mh"></h1><p id="mp"></p><button id="yes" class="go"></button><button id="no"></button></div>
+
+<script src="https://www.youtube.com/iframe_api"></script>
+<script>
+const $=id=>document.getElementById(id);
+const load=(k,d)=>{try{return JSON.parse(localStorage[k])??d}catch{return d}};
+const store=(k,v)=>localStorage[k]=JSON.stringify(v);
+const today=()=>new Date().toLocaleDateString('en-CA');
+const fmt=s=>{s=Math.max(0,Math.floor(s));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
+const DEF={channels:'',limit:30,pause:10,ext:60};
+let S=load('set',{now:DEF,next:null,from:'',set:false}),D,P=load('pos',{});
+let player,video,last=Date.now(),hiddenAt=0,blocked=true,pauseTimer;
+
+function newDay(){
+ if(S.next&&S.from<today()){S.now=S.next;S.next=null;store('set',S)}
+ D=load('day',null);
+ if(!D||D.date!==today()){D={date:today(),used:0,extended:0,warned:false};store('day',D)}
+}
+const left=()=>S.now.limit*60+D.extended-D.used;
+const state=()=>player&&player.getPlayerState?player.getPlayerState():-1;
+
+function modal(h,p,yes,onYes,no,onNo){
+ blocked=true;$('mh').textContent=h;$('mp').textContent=p;$('modal').hidden=false;
+ for(const[id,t,f]of[['yes',yes,onYes],['no',no,onNo]]){
+  const b=$(id);b.hidden=!t;b.textContent=t||'';b.disabled=false;
+  b.onclick=()=>{clearInterval(pauseTimer);$('modal').hidden=true;blocked=false;f()};
+ }
+}
+function done(msg){stop();modal('Done for now',msg||'Swipe up to leave. Your place is saved.','',null,'',null)}
+function lock(){done('Today’s time is used up. Swipe up to leave. Your place is saved.')}
+function opening(){
+ if(left()<=0)return lock();
+ let n=S.now.pause;if(!n)return;
+ player?.pauseVideo?.();
+ modal('Take a breath','What did you come here to watch?','Continue',()=>{},'Close',()=>done());
+ const tick=()=>{$('yes').disabled=n>0;$('yes').textContent=n>0?'Continue in '+n:'Continue';if(n--<=0)clearInterval(pauseTimer)};
+ clearInterval(pauseTimer);pauseTimer=setInterval(tick,1000);tick();
+}
+
+async function api(path,params){
+ const r=await fetch('https://www.googleapis.com/youtube/v3/'+path+'?'+new URLSearchParams({...params,key:load('key','')}));
+ const j=await r.json();if(!r.ok)throw Error(j.error.message);return j.items||[];
+}
+async function details(ids){
+ if(!ids.length)return[];
+ const items=await api('videos',{part:'snippet,contentDetails',id:ids.join()});
+ return items.filter(i=>i.snippet.liveBroadcastContent==='none').map(i=>{
+  const m=i.contentDetails.duration.match(/(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/);
+  return{id:i.id,title:i.snippet.title,by:i.snippet.channelTitle,date:i.snippet.publishedAt,img:i.snippet.thumbnails.medium.url,dur:(+m[1]||0)*86400+(+m[2]||0)*3600+(+m[3]||0)*60+(+m[4]||0)};
+ });
+}
+function show(view){for(const v of['browse','watch','settings'])$(v).hidden=v!==view}
+function render(videos,heading){
+ $('heading').textContent=heading;$('list').replaceChildren(...videos.map(v=>{
+  const b=document.createElement('button');b.className='v';
+  const img=new Image();img.src=v.img;img.alt='';
+  const t=document.createElement('span'),s=document.createElement('small');
+  s.textContent=v.by+', '+fmt(v.dur)+(P[v.id]?', resume at '+fmt(P[v.id].t):'');
+  t.append(v.title,s);b.append(img,t);b.onclick=()=>choose(v);return b;
+ }));
+}
+async function home(){
+ stop();show('browse');
+ if(!load('key','')||!S.now.channels.trim())return openSettings();
+ render([],'Loading…');
+ try{
+  let ids=[];
+  for(const h of S.now.channels.split('\n').map(x=>x.trim()).filter(Boolean)){
+   const[c]=await api('channels',{part:'id',forHandle:h});if(!c)continue;
+   // UULF = the channel's long-form uploads, so no Shorts
+   const items=await api('playlistItems',{part:'contentDetails',playlistId:'UULF'+c.id.slice(2),maxResults:8}).catch(()=>[]);
+   ids.push(...items.map(i=>i.contentDetails.videoId));
+  }
+  let all=[];for(let i=0;i<ids.length;i+=50)all.push(...await details(ids.slice(i,i+50)));
+  all.sort((a,b)=>b.date.localeCompare(a.date));
+  const open=Object.values(P).map(p=>p.v);
+  render([...open,...all.filter(v=>!P[v.id])],open.length?'Unfinished, then recent uploads':'Recent uploads');
+ }catch(e){render([],'Couldn’t load videos: '+e.message)}
+}
+async function search(){
+ const q=$('q').value.trim();if(!q)return;
+ render([],'Searching…');
+ try{
+  const items=await api('search',{part:'id',type:'video',q,maxResults:15,videoDuration:'any'});
+  const found=(await details(items.map(i=>i.id.videoId))).filter(v=>v.dur>180);
+  render(found,found.length?'Results':'No results longer than 3 minutes');
+ }catch(e){render([],'Search failed: '+e.message)}
+}
+
+function choose(v){
+ const need=v.dur-(P[v.id]?.t||0);
+ if(need>left())modal('This won’t fit',`${fmt(need)} of video, ${fmt(left())} of time left today.`,'Watch part of it',()=>play(v),'Pick another',()=>{});
+ else play(v);
+}
+function play(v){
+ if(!window.YT?.Player)return alert('The player is still loading. Try again.');
+ stop();video=v;show('watch');$('vtitle').textContent=v.title;$('seek').max=v.dur;$('seek').value=P[v.id]?.t||0;
+ const el=document.createElement('div');el.id='player';$('stage').prepend(el);
+ player=new YT.Player(el,{videoId:v.id,playerVars:{playsinline:1,rel:0,controls:0,fs:0,disablekb:1,start:Math.floor(P[v.id]?.t||0)},events:{onStateChange:e=>{
+  if(e.data===0){delete P[v.id];store('pos',P);home();return}
+  $('cover').hidden=e.data!==2;$('pp').textContent=e.data===1?'Pause':'Play';
+  if(e.data===1&&blocked)player.pauseVideo();
+  if(e.data===2)savePos();
+ }}});
+}
+function savePos(){
+ if(!video||!player?.getCurrentTime)return;
+ const t=player.getCurrentTime();if(t<5)return;
+ if(t>video.dur-15)delete P[video.id];else P[video.id]={t,v:video};
+ store('pos',P);
+}
+function stop(){savePos();player?.destroy?.();player=video=null;$('player')?.remove();$('cover').hidden=true}
+
+function openSettings(){
+ stop();show('settings');const s=S.next||S.now;
+ for(const k in DEF)$(k).value=s[k];
+ $('key').value=load('key','');
+ $('note').textContent=S.next?'Changes are saved and start tomorrow.':S.set?'Changes start tomorrow.':'First setup applies right away. Later changes start tomorrow.';
+}
+$('save').onclick=()=>{
+ store('key',$('key').value.trim());
+ const n={channels:$('channels').value.trim(),limit:Math.max(1,+$('limit').value||30),pause:Math.min(60,Math.max(0,+$('pause').value||0)),ext:Math.min(120,Math.max(0,+$('ext').value||0))};
+ if(!S.set){S.now=n;S.set=!!(n.channels&&load('key',''));store('set',S);home()}
+ else{S.next=JSON.stringify(n)===JSON.stringify(S.now)?null:n;S.from=today();store('set',S);openSettings()}
+};
+
+$('home').onclick=home;$('gear').onclick=openSettings;$('find').onclick=search;
+$('q').onkeydown=e=>{if(e.key==='Enter')search()};
+const toggle=()=>state()===1?player.pauseVideo():player?.playVideo?.();
+$('pp').onclick=$('cover').onclick=toggle;
+const jump=d=>player?.seekTo?.(player.getCurrentTime()+d,true);
+$('back10').onclick=()=>jump(-10);$('fwd10').onclick=()=>jump(10);
+$('seek').onchange=e=>player?.seekTo?.(+e.target.value,true);
+
+setInterval(()=>{
+ const now=Date.now(),dt=Math.min(2,(now-last)/1000);last=now;
+ const day=D.date;newDay();if(day!==D.date){$('modal').hidden=true;blocked=false;D.warned=false;opening()}
+ if(!document.hidden&&!blocked&&S.set){D.used+=dt;store('day',D)}
+ const l=left();
+ $('left').textContent=fmt(Math.ceil(l))+' left';
+ $('fill').style.width=Math.max(0,100*l/(S.now.limit*60+D.extended))+'%';
+ $('warn').hidden=l>60||l<=0;
+ $('warn').textContent=D.extended?'Extension running. This is the last stretch.':'One minute left. Find a stopping point.';
+ if(state()===1){savePos();$('seek').value=player.getCurrentTime();$('pos').textContent=fmt(player.getCurrentTime())+' / '+fmt(video.dur)}
+ if(l<=0&&!blocked&&S.set){
+  if(video&&!D.extended&&S.now.ext){
+   player?.pauseVideo?.();savePos();
+   modal('Time’s up',`You can take one extension of ${fmt(S.now.ext)} today.`,'Extend once',()=>{D.extended=S.now.ext;store('day',D);player.playVideo()},'Stop now',lock);
+  }else lock();
+ }
+},1000);
+
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden){hiddenAt=Date.now();player?.pauseVideo?.();savePos()}
+ else if(Date.now()-hiddenAt>60000){last=Date.now();newDay();$('modal').hidden=true;blocked=false;opening()}
+});
+
+newDay();blocked=false;home();if(S.set)opening();
+</script>
+</body></html>

@@ -13,7 +13,7 @@ body{margin:0 auto;max-width:760px;padding:env(safe-area-inset-top) 16px calc(24
 button,input,textarea{font:inherit;color:inherit;border-radius:10px;border:1px solid var(--soft);background:var(--card);padding:10px 14px}
 input:not([type=range]),textarea{width:100%}label{display:block;margin:14px 0}
 .go{background:var(--accent);color:var(--on);border-color:var(--accent)}button:disabled{opacity:.4}
-header,.row{display:flex;gap:8px;align-items:center;margin:12px 0}header b{font-size:28px;flex:1}
+header,.row{flex-wrap:wrap;display:flex;gap:8px;align-items:center;margin:12px 0}header b{font-size:28px;flex:1}
 #bar{height:10px;border-radius:5px;background:var(--card);overflow:hidden}#fill{height:100%;background:var(--accent)}
 #warn{background:var(--warn);padding:10px;border-radius:10px;position:sticky;top:env(safe-area-inset-top);z-index:2}
 .v{display:flex;gap:12px;width:100%;text-align:left;margin:8px 0;padding:8px;border:0}
@@ -26,7 +26,7 @@ header,.row{display:flex;gap:8px;align-items:center;margin:12px 0}header b{font-
 .full{position:fixed;inset:0;z-index:5;background:var(--bg);display:flex;flex-direction:column;justify-content:center;align-items:center;gap:16px;padding:24px;text-align:center}
 .full h1{margin:0}
 </style></head><body>
-<header><b id="left">–</b><button id="home">Home</button><button id="stats">Week</button><button id="gear">Settings</button></header>
+<header><b id="left">–</b><button id="home">Home</button><button id="laterBtn">Later</button><button id="stats">Week</button><button id="gear">Settings</button></header>
 <div id="bar"><div id="fill"></div></div>
 <p id="warn" role="alert" hidden></p>
 
@@ -38,7 +38,7 @@ header,.row{display:flex;gap:8px;align-items:center;margin:12px 0}header b{font-
 <main id="watch" hidden>
  <div id="stage"><div id="player"></div><button id="cover" hidden>Paused. Tap to resume</button></div>
  <div class="row"><button id="back10">−10s</button><input id="seek" type="range" min="0" value="0" aria-label="Seek"><button id="fwd10">+10s</button></div>
- <div class="row"><button id="pp">Pause</button><span id="pos"></span></div>
+ <div class="row"><button id="pp">Pause</button><button id="keep"></button><span id="pos"></span></div>
  <h3 id="vtitle"></h3>
 </main>
 
@@ -51,7 +51,7 @@ header,.row{display:flex;gap:8px;align-items:center;margin:12px 0}header b{font-
  <label>Opening pause (seconds)<input id="pause" type="number" min="0" max="60"></label>
  <label>One-time extension (seconds, up to 120)<input id="ext" type="number" min="0" max="120"></label>
  <button id="save" class="go">Save settings</button>
- <p id="status" role="status">Version 5</p>
+ <p id="status" role="status">Version 6</p>
 </main>
 
 <main id="week" hidden>
@@ -84,7 +84,7 @@ function rec(){
 function logOpen(){if(!S.set)return;rec().opens.push(new Date().toTimeString().slice(0,5));store('hist',hist)}
 const mins=s=>Math.round((s||0)/6)/10+' min';
 function week(sel=today()){
- stop();show('week');rec();
+ nav++;stop();show('week');rec();
  const keys=[0,1,2,3,4,5,6].map(dayKey),first=Object.keys(hist).sort()[0];
  const tracked=keys.filter(k=>k>=first);
  const sum=f=>tracked.reduce((a,k)=>a+(hist[k]?f(hist[k]):0),0);
@@ -142,17 +142,28 @@ async function details(ids){
  });
 }
 function show(view){for(const v of['browse','watch','settings','week'])$(v).hidden=v!==view}
-function render(videos,heading){
+let later=load('later',[]),nav=0;
+const saved=v=>later.some(x=>x.id===v.id);
+const label=v=>saved(v)?'Remove from watch later':'Watch later';
+function toggleLater(v){later=saved(v)?later.filter(x=>x.id!==v.id):[v,...later];store('later',later)}
+function showLater(){
+ nav++;stop();show('browse');
+ render(later,later.length?'Watch later':'Watch later is empty. Add videos from Home or Search.',showLater);
+}
+function render(videos,heading,after){
  $('heading').textContent=heading;$('list').replaceChildren(...videos.map(v=>{
   const b=document.createElement('button');b.className='v';
   const img=new Image();img.src=v.img;img.alt='';
   const t=document.createElement('span'),s=document.createElement('small');
   s.textContent=v.by+', '+fmt(v.dur)+(P[v.id]?', resume at '+fmt(P[v.id].t):'');
-  t.append(v.title,s);b.append(img,t);b.onclick=()=>choose(v);return b;
+  t.append(v.title,s);b.append(img,t);b.onclick=()=>choose(v);
+  const w=document.createElement('div'),k=document.createElement('button');
+  k.textContent=label(v);k.onclick=()=>{toggleLater(v);after?after():k.textContent=label(v)};
+  w.append(b,k);return w;
  }));
 }
 async function home(){
- stop();show('browse');
+ const me=++nav;stop();show('browse');
  if(!load('key','')||!S.now.channels.trim())return openSettings();
  render([],'Loading…');
  try{
@@ -164,19 +175,21 @@ async function home(){
    ids.push(...items.map(i=>i.contentDetails.videoId));
   }
   let all=[];for(let i=0;i<ids.length;i+=50)all.push(...await details(ids.slice(i,i+50)));
+  if(me!==nav)return;
   all.sort((a,b)=>b.date.localeCompare(a.date));
   const open=Object.values(P).map(p=>p.v);
   render([...open,...all.filter(v=>!P[v.id])],open.length?'Unfinished, then recent uploads':'Recent uploads');
- }catch(e){render([],'Couldn’t load videos: '+e.message)}
+ }catch(e){if(me===nav)render([],'Couldn’t load videos: '+e.message)}
 }
 async function search(){
  const q=$('q').value.trim();if(!q)return;
+ const me=++nav;
  render([],'Searching…');
  try{
   const items=await api('search',{part:'id',type:'video',q,maxResults:15,videoDuration:'any'});
   const found=(await details(items.map(i=>i.id.videoId))).filter(v=>v.dur>180);
-  render(found,found.length?'Results':'No results longer than 3 minutes');
- }catch(e){render([],'Search failed: '+e.message)}
+  if(me===nav)render(found,found.length?'Results':'No results longer than 3 minutes');
+ }catch(e){if(me===nav)render([],'Search failed: '+e.message)}
 }
 
 function choose(v){
@@ -186,7 +199,7 @@ function choose(v){
 }
 function play(v){
  if(!window.YT?.Player)return alert('The player is still loading. Try again.');
- stop();video=v;show('watch');$('vtitle').textContent=v.title;$('seek').max=v.dur;$('seek').value=P[v.id]?.t||0;
+ nav++;stop();video=v;show('watch');$('keep').textContent=label(v);$('vtitle').textContent=v.title;$('seek').max=v.dur;$('seek').value=P[v.id]?.t||0;
  const el=document.createElement('div');el.id='player';$('stage').prepend(el);
  player=new YT.Player(el,{videoId:v.id,playerVars:{playsinline:1,rel:0,controls:0,fs:0,disablekb:1,start:Math.floor(P[v.id]?.t||0)},events:{onStateChange:e=>{
   if(e.data===0){delete P[v.id];store('pos',P);home();return}
@@ -204,7 +217,7 @@ function savePos(){
 function stop(){savePos();player?.destroy?.();player=video=null;$('player')?.remove();$('cover').hidden=true}
 
 function openSettings(){
- stop();show('settings');const s=S.next||S.now;
+ nav++;stop();show('settings');const s=S.next||S.now;
  for(const k in DEF)$(k).value=s[k];
  $('key').value=load('key','')||$('key').value;
  $('note').textContent=S.next?'Changes are saved and start tomorrow.':S.set?'Changes start tomorrow.':'First setup applies right away. Later changes start tomorrow.';
@@ -217,12 +230,13 @@ function save(){
  if(!S.set){S.now=n;S.set=!!(n.channels&&load('key',''));store('set',S);home()}
  else{S.next=JSON.stringify(n)===JSON.stringify(S.now)?null:n;S.from=today();store('set',S);openSettings();say('Saved. Changes start tomorrow.')}
 }
-const say=t=>$('status').textContent='Version 5. '+t;
+const say=t=>$('status').textContent='Version 6. '+t;
 $('save').onclick=()=>{
  try{save()}catch(e){say('This browser could not save: '+e.message)}
 };
 
-$('home').onclick=home;$('stats').onclick=()=>week();
+$('home').onclick=home;$('laterBtn').onclick=showLater;
+$('keep').onclick=()=>{if(video){toggleLater(video);$('keep').textContent=label(video)}};$('stats').onclick=()=>week();
 $('clear').onclick=()=>{if(confirm('Delete all summary history?')){hist={};store('hist',hist);week()}};$('gear').onclick=openSettings;$('find').onclick=search;
 $('q').onkeydown=e=>{if(e.key==='Enter')search()};
 const toggle=()=>state()===1?player.pauseVideo():player?.playVideo?.();

@@ -43,12 +43,13 @@ header,.row{display:flex;gap:8px;align-items:center;margin:12px 0}header b{font-
 <main id="settings" hidden>
  <h2>Settings</h2>
  <p id="note"></p>
- <label>YouTube API key (saves right away)<input id="key" type="password" autocomplete="off"></label>
+ <label>YouTube API key (saves right away)<input id="key" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></label>
  <label>Channels, one @handle per line<textarea id="channels" rows="5"></textarea></label>
  <label>Daily limit (minutes)<input id="limit" type="number" min="1" max="600"></label>
  <label>Opening pause (seconds)<input id="pause" type="number" min="0" max="60"></label>
  <label>One-time extension (seconds, up to 120)<input id="ext" type="number" min="0" max="120"></label>
  <button id="save" class="go">Save settings</button>
+ <p id="status" role="status">Version 3</p>
 </main>
 
 <div id="modal" class="full" hidden><h1 id="mh"></h1><p id="mp"></p><button id="yes" class="go"></button><button id="no"></button></div>
@@ -167,16 +168,20 @@ function stop(){savePos();player?.destroy?.();player=video=null;$('player')?.rem
 function openSettings(){
  stop();show('settings');const s=S.next||S.now;
  for(const k in DEF)$(k).value=s[k];
- $('key').value=load('key','');
+ $('key').value=load('key','')||$('key').value;
  $('note').textContent=S.next?'Changes are saved and start tomorrow.':S.set?'Changes start tomorrow.':'First setup applies right away. Later changes start tomorrow.';
 }
-$('save').onclick=()=>{
+function save(){
  store('key',$('key').value.trim());
  const missing=[['key','your API key'],['channels','at least one channel, such as @TED']].filter(([id])=>!$(id).value.trim()).map(x=>x[1]);
- if(missing.length)return alert('Please add '+missing.join(' and ')+', then save again.');
+ if(missing.length)return say('Please add '+missing.join(' and ')+', then save again.');
  const n={channels:$('channels').value.trim(),limit:Math.max(1,+$('limit').value||30),pause:Math.min(60,Math.max(0,+$('pause').value||0)),ext:Math.min(120,Math.max(0,+$('ext').value||0))};
  if(!S.set){S.now=n;S.set=!!(n.channels&&load('key',''));store('set',S);home()}
- else{S.next=JSON.stringify(n)===JSON.stringify(S.now)?null:n;S.from=today();store('set',S);openSettings()}
+ else{S.next=JSON.stringify(n)===JSON.stringify(S.now)?null:n;S.from=today();store('set',S);openSettings();say('Saved. Changes start tomorrow.')}
+}
+const say=t=>$('status').textContent='Version 3. '+t;
+$('save').onclick=()=>{
+ try{save()}catch(e){say('This browser could not save: '+e.message)}
 };
 
 $('home').onclick=home;$('gear').onclick=openSettings;$('find').onclick=search;

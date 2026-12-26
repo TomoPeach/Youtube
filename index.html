@@ -21,10 +21,12 @@ header,.row{display:flex;gap:8px;align-items:center;margin:12px 0}header b{font-
 #stage{position:relative;aspect-ratio:16/9;background:#000}#stage iframe{width:100%;height:100%;border:0}
 #cover{position:absolute;inset:0;width:100%;border:0;border-radius:0;background:#14302f;color:#fff}
 #seek{flex:1}
+#chart{display:flex;gap:2px;height:140px;align-items:flex-end;border-bottom:1px solid var(--soft)}#chart i{flex:1;background:var(--accent)}
+.axis{display:flex;gap:2px}.axis span{flex:1;text-align:center;font-size:12px}#days button{display:block;width:100%;text-align:left;margin:4px 0}#days [aria-pressed=true]{border:2px solid var(--accent)}
 .full{position:fixed;inset:0;z-index:5;background:var(--bg);display:flex;flex-direction:column;justify-content:center;align-items:center;gap:16px;padding:24px;text-align:center}
 .full h1{margin:0}
 </style></head><body>
-<header><b id="left">–</b><button id="home">Home</button><button id="gear">Settings</button></header>
+<header><b id="left">–</b><button id="home">Home</button><button id="stats">Week</button><button id="gear">Settings</button></header>
 <div id="bar"><div id="fill"></div></div>
 <p id="warn" role="alert" hidden></p>
 
@@ -49,7 +51,15 @@ header,.row{display:flex;gap:8px;align-items:center;margin:12px 0}header b{font-
  <label>Opening pause (seconds)<input id="pause" type="number" min="0" max="60"></label>
  <label>One-time extension (seconds, up to 120)<input id="ext" type="number" min="0" max="120"></label>
  <button id="save" class="go">Save settings</button>
- <p id="status" role="status">Version 4</p>
+ <p id="status" role="status">Version 5</p>
+</main>
+
+<main id="week" hidden>
+ <h2>Past 7 days</h2><p id="avg"></p><div id="days"></div>
+ <h3 id="dayh"></h3><p id="scale"></p><div id="chart" role="img"></div><div class="axis" id="marks"></div>
+ <div class="axis"><span>0h</span><span>6h</span><span>12h</span><span>18h</span></div>
+ <p id="opens"></p><p id="mins"></p>
+ <button id="clear">Clear history</button>
 </main>
 
 <div id="modal" class="full" hidden><h1 id="mh"></h1><p id="mp"></p><button id="yes" class="go"></button><button id="no"></button></div>
@@ -64,6 +74,34 @@ const fmt=s=>{s=Math.max(0,Math.floor(s));return Math.floor(s/60)+':'+String(s%6
 const DEF={channels:'',limit:30,pause:10,ext:60};
 let S=load('set',{now:DEF,next:null,from:'',set:false}),D,P=load('pos',{});
 let player,video,last=Date.now(),hiddenAt=0,blocked=true,pauseTimer;
+
+const dayKey=n=>{const d=new Date();d.setDate(d.getDate()-n);return d.toLocaleDateString('en-CA')};
+let hist=load('hist',{});
+function rec(){
+ for(const k in hist)if(k<dayKey(6))delete hist[k];
+ return hist[today()]??={used:0,ext:0,hours:Array(24).fill(0),opens:[]};
+}
+function logOpen(){if(!S.set)return;rec().opens.push(new Date().toTimeString().slice(0,5));store('hist',hist)}
+const mins=s=>Math.round((s||0)/6)/10+' min';
+function week(sel=today()){
+ stop();show('week');rec();
+ const keys=[0,1,2,3,4,5,6].map(dayKey),first=Object.keys(hist).sort()[0];
+ const tracked=keys.filter(k=>k>=first);
+ const sum=f=>tracked.reduce((a,k)=>a+(hist[k]?f(hist[k]):0),0);
+ $('avg').textContent=`Average ${mins(sum(h=>h.used)/tracked.length)} a day over ${tracked.length} day(s). Extensions used: ${sum(h=>h.ext)}.`;
+ $('days').replaceChildren(...tracked.map(k=>{
+  const h=hist[k],b=document.createElement('button');
+  b.textContent=`${k}: ${mins(h?.used)} used, ${h?.opens.length||0} open(s), ${h?.ext||0} extension(s)`;
+  b.setAttribute('aria-pressed',k===sel);b.onclick=()=>week(k);return b;
+ }));
+ const h=hist[sel]||{hours:Array(24).fill(0),opens:[]},max=Math.max(600,...h.hours);
+ $('dayh').textContent='Minutes watched by hour, '+sel;
+ $('scale').textContent='Full height = '+mins(max)+'. Dots mark hours when you opened the app.';
+ $('chart').replaceChildren(...h.hours.map((v,i)=>{const b=document.createElement('i');b.style.height=100*v/max+'%';b.title=i+':00, '+mins(v);return b}));
+ $('marks').replaceChildren(...h.hours.map((v,i)=>{const m=document.createElement('span');m.textContent=h.opens.some(t=>+t.slice(0,2)===i)?'●':'';return m}));
+ $('opens').textContent='Opened at: '+(h.opens.join(', ')||'no opens recorded');
+ $('mins').textContent=h.hours.map((v,i)=>v?i+':00 '+mins(v):'').filter(Boolean).join(', ');
+}
 
 function newDay(){
  if(S.next&&S.from<today()){S.now=S.next;S.next=null;store('set',S)}
@@ -80,7 +118,7 @@ function modal(h,p,yes,onYes,no,onNo){
   b.onclick=()=>{clearInterval(pauseTimer);$('modal').hidden=true;blocked=false;f()};
  }
 }
-function done(msg){stop();modal('Done for now',msg||'Swipe up to leave. Your place is saved.','',null,'',null)}
+function done(msg){stop();modal('Done for now',msg||'Swipe up to leave. Your place is saved.','',null,'See my week',()=>week())}
 function lock(){done('Today’s time is used up. Swipe up to leave. Your place is saved.')}
 function opening(){
  if(left()<=0)return lock();
@@ -103,7 +141,7 @@ async function details(ids){
   return{id:i.id,title:i.snippet.title,by:i.snippet.channelTitle,date:i.snippet.publishedAt,img:i.snippet.thumbnails.medium.url,dur:(+m[1]||0)*86400+(+m[2]||0)*3600+(+m[3]||0)*60+(+m[4]||0)};
  });
 }
-function show(view){for(const v of['browse','watch','settings'])$(v).hidden=v!==view}
+function show(view){for(const v of['browse','watch','settings','week'])$(v).hidden=v!==view}
 function render(videos,heading){
  $('heading').textContent=heading;$('list').replaceChildren(...videos.map(v=>{
   const b=document.createElement('button');b.className='v';
@@ -179,12 +217,13 @@ function save(){
  if(!S.set){S.now=n;S.set=!!(n.channels&&load('key',''));store('set',S);home()}
  else{S.next=JSON.stringify(n)===JSON.stringify(S.now)?null:n;S.from=today();store('set',S);openSettings();say('Saved. Changes start tomorrow.')}
 }
-const say=t=>$('status').textContent='Version 4. '+t;
+const say=t=>$('status').textContent='Version 5. '+t;
 $('save').onclick=()=>{
  try{save()}catch(e){say('This browser could not save: '+e.message)}
 };
 
-$('home').onclick=home;$('gear').onclick=openSettings;$('find').onclick=search;
+$('home').onclick=home;$('stats').onclick=()=>week();
+$('clear').onclick=()=>{if(confirm('Delete all summary history?')){hist={};store('hist',hist);week()}};$('gear').onclick=openSettings;$('find').onclick=search;
 $('q').onkeydown=e=>{if(e.key==='Enter')search()};
 const toggle=()=>state()===1?player.pauseVideo():player?.playVideo?.();
 $('pp').onclick=$('cover').onclick=toggle;
@@ -195,14 +234,19 @@ $('seek').onchange=e=>player?.seekTo?.(+e.target.value,true);
 setInterval(()=>{
  const now=Date.now(),dt=Math.min(2,(now-last)/1000);last=now;
  const day=D.date;newDay();if(day!==D.date){$('modal').hidden=true;blocked=false;D.warned=false;opening()}
- if(!document.hidden&&!blocked&&S.set){D.used+=dt;store('day',D)}
+ if(!document.hidden&&!blocked&&S.set&&$('week').hidden){
+  D.used+=dt;store('day',D);
+  const h=rec();h.used=D.used;h.ext=D.extended?1:0;
+  if(state()===1)h.hours[new Date().getHours()]+=dt;
+  store('hist',hist);
+ }
  const l=left();
  $('left').textContent=fmt(Math.ceil(l))+' left';
  $('fill').style.width=Math.max(0,100*l/(S.now.limit*60+D.extended))+'%';
  $('warn').hidden=l>60||l<=0;
  $('warn').textContent=D.extended?'Extension running. This is the last stretch.':'One minute left. Find a stopping point.';
  if(state()===1){savePos();$('seek').value=player.getCurrentTime();$('pos').textContent=fmt(player.getCurrentTime())+' / '+fmt(video.dur)}
- if(l<=0&&!blocked&&S.set){
+ if(l<=0&&!blocked&&S.set&&$('week').hidden){
   if(video&&!D.extended&&S.now.ext){
    player?.pauseVideo?.();savePos();
    modal('Time’s up',`You can take one extension of ${fmt(S.now.ext)} today.`,'Extend once',()=>{D.extended=S.now.ext;store('day',D);player.playVideo()},'Stop now',lock);
@@ -212,9 +256,9 @@ setInterval(()=>{
 
 document.addEventListener('visibilitychange',()=>{
  if(document.hidden){hiddenAt=Date.now();player?.pauseVideo?.();savePos()}
- else if(Date.now()-hiddenAt>60000){last=Date.now();newDay();$('modal').hidden=true;blocked=false;opening()}
+ else if(Date.now()-hiddenAt>60000){last=Date.now();newDay();logOpen();$('modal').hidden=true;blocked=false;opening()}
 });
 
-newDay();blocked=false;home();if(S.set)opening();
+newDay();logOpen();blocked=false;home();if(S.set)opening();
 </script>
 </body></html>

@@ -17,7 +17,7 @@ header,.row{flex-wrap:wrap;display:flex;gap:8px;align-items:center;margin:12px 0
 #bar{height:10px;border-radius:5px;background:var(--card);overflow:hidden}#fill{height:100%;background:var(--accent)}
 #warn{background:var(--warn);padding:10px;border-radius:10px;position:sticky;top:env(safe-area-inset-top);z-index:2}
 .v{display:flex;gap:12px;width:100%;text-align:left;margin:8px 0;padding:8px;border:0}
-.v img{width:128px;aspect-ratio:16/9;object-fit:cover;border-radius:6px}.v small{display:block;color:var(--soft)}
+.th{position:relative;flex:none;width:128px;align-self:flex-start}.th img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:6px}.th em{position:absolute;right:4px;bottom:4px;padding:0 4px;border-radius:4px;background:#000c;color:#fff;font:600 12px/1.5 system-ui}.v small{display:block;color:var(--soft)}
 #stage{position:relative;aspect-ratio:16/9;background:#000}#stage iframe{width:100%;height:100%;border:0}
 #cover{position:absolute;inset:0;width:100%;border:0;border-radius:0;background:#14302f;color:#fff}
 #seek{flex:1}
@@ -51,7 +51,7 @@ header,.row{flex-wrap:wrap;display:flex;gap:8px;align-items:center;margin:12px 0
  <label>Opening pause (seconds)<input id="pause" type="number" min="0" max="60"></label>
  <label>One-time extension (seconds, up to 120)<input id="ext" type="number" min="0" max="120"></label>
  <button id="save" class="go">Save settings</button>
- <p id="status" role="status">Version 6</p>
+ <p id="status" role="status">Version 7</p>
 </main>
 
 <main id="week" hidden>
@@ -70,7 +70,7 @@ const $=id=>document.getElementById(id);
 const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
 const store=(k,v)=>localStorage.setItem(k,JSON.stringify(v));
 const today=()=>new Date().toLocaleDateString('en-CA');
-const fmt=s=>{s=Math.max(0,Math.floor(s));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
+const fmt=s=>{s=Math.max(0,Math.floor(s));const h=Math.floor(s/3600),m=Math.floor(s/60)%60,p=n=>String(n).padStart(2,'0');return(h?h+':'+p(m):m)+':'+p(s%60)};
 const DEF={channels:'',limit:30,pause:10,ext:60};
 let S=load('set',{now:DEF,next:null,from:'',set:false}),D,P=load('pos',{});
 let player,video,last=Date.now(),hiddenAt=0,blocked=true,pauseTimer;
@@ -137,7 +137,7 @@ async function details(ids){
  if(!ids.length)return[];
  const items=await api('videos',{part:'snippet,contentDetails',id:ids.join()});
  return items.filter(i=>i.snippet.liveBroadcastContent==='none').map(i=>{
-  const m=i.contentDetails.duration.match(/(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/);
+  const m=i.contentDetails.duration.match(/P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?/);
   return{id:i.id,title:i.snippet.title,by:i.snippet.channelTitle,date:i.snippet.publishedAt,img:i.snippet.thumbnails.medium.url,dur:(+m[1]||0)*86400+(+m[2]||0)*3600+(+m[3]||0)*60+(+m[4]||0)};
  });
 }
@@ -155,8 +155,10 @@ function render(videos,heading,after){
   const b=document.createElement('button');b.className='v';
   const img=new Image();img.src=v.img;img.alt='';
   const t=document.createElement('span'),s=document.createElement('small');
-  s.textContent=v.by+', '+fmt(v.dur)+(P[v.id]?', resume at '+fmt(P[v.id].t):'');
-  t.append(v.title,s);b.append(img,t);b.onclick=()=>choose(v);
+  s.textContent=v.by+(P[v.id]?', resume at '+fmt(P[v.id].t):'');
+  const th=document.createElement('span'),len=document.createElement('em');
+  th.className='th';len.textContent=fmt(v.dur);th.append(img,len);
+  t.append(v.title,s);b.append(th,t);b.onclick=()=>choose(v);
   const w=document.createElement('div'),k=document.createElement('button');
   k.textContent=label(v);k.onclick=()=>{toggleLater(v);after?after():k.textContent=label(v)};
   w.append(b,k);return w;
@@ -199,7 +201,7 @@ function choose(v){
 }
 function play(v){
  if(!window.YT?.Player)return alert('The player is still loading. Try again.');
- nav++;stop();video=v;show('watch');$('keep').textContent=label(v);$('vtitle').textContent=v.title;$('seek').max=v.dur;$('seek').value=P[v.id]?.t||0;
+ nav++;stop();video=v;show('watch');$('keep').textContent=label(v);$('vtitle').textContent=v.title;$('pos').textContent=fmt(P[v.id]?.t||0)+' / '+fmt(v.dur);$('seek').max=v.dur;$('seek').value=P[v.id]?.t||0;
  const el=document.createElement('div');el.id='player';$('stage').prepend(el);
  player=new YT.Player(el,{videoId:v.id,playerVars:{playsinline:1,rel:0,controls:0,fs:0,disablekb:1,start:Math.floor(P[v.id]?.t||0)},events:{onStateChange:e=>{
   if(e.data===0){delete P[v.id];store('pos',P);home();return}
@@ -230,7 +232,7 @@ function save(){
  if(!S.set){S.now=n;S.set=!!(n.channels&&load('key',''));store('set',S);home()}
  else{S.next=JSON.stringify(n)===JSON.stringify(S.now)?null:n;S.from=today();store('set',S);openSettings();say('Saved. Changes start tomorrow.')}
 }
-const say=t=>$('status').textContent='Version 6. '+t;
+const say=t=>$('status').textContent='Version 7. '+t;
 $('save').onclick=()=>{
  try{save()}catch(e){say('This browser could not save: '+e.message)}
 };

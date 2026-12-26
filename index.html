@@ -13,7 +13,8 @@ body{margin:0 auto;max-width:760px;padding:env(safe-area-inset-top) 16px calc(24
 button,input,textarea{font:inherit;color:inherit;border-radius:10px;border:1px solid var(--soft);background:var(--card);padding:10px 14px}
 input:not([type=range]),textarea{width:100%}label{display:block;margin:14px 0}
 .go{background:var(--accent);color:var(--on);border-color:var(--accent)}button:disabled{opacity:.4}
-header,.row{flex-wrap:wrap;display:flex;gap:8px;align-items:center;margin:12px 0}header b{font-size:28px;flex:1}
+header,.row{flex-wrap:wrap;display:flex;gap:8px;align-items:center;margin:12px 0}header b{font-size:28px;flex:1 0 100%}header button{flex:1;padding:8px 4px}
+#browse .row{flex-wrap:nowrap}#q{flex:1;min-width:0}
 #bar{height:10px;border-radius:5px;background:var(--card);overflow:hidden}#fill{height:100%;background:var(--accent)}
 #warn{background:var(--warn);padding:10px;border-radius:10px;position:sticky;top:env(safe-area-inset-top);z-index:2}
 .v{display:flex;gap:12px;width:100%;text-align:left;margin:8px 0;padding:8px;border:0}
@@ -23,6 +24,8 @@ header,.row{flex-wrap:wrap;display:flex;gap:8px;align-items:center;margin:12px 0
 #seek{flex:1}
 #chart{display:flex;gap:2px;height:140px;align-items:flex-end;border-bottom:1px solid var(--soft)}#chart i{flex:1;background:var(--accent)}
 .axis{display:flex;gap:2px}.axis span{flex:1;text-align:center;font-size:12px}#days button{display:block;width:100%;text-align:left;margin:4px 0}#days [aria-pressed=true]{border:2px solid var(--accent)}
+.item{display:flex;align-items:flex-start;gap:4px}.item .v,.item h3{flex:1;min-width:0}
+.mark{flex:none;width:44px;height:44px;padding:10px;border:0;background:none;color:var(--accent)}.mark svg{display:block;width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round}.mark[aria-pressed=true] svg{fill:currentColor}
 .full{position:fixed;inset:0;z-index:5;background:var(--bg);display:flex;flex-direction:column;justify-content:center;align-items:center;gap:16px;padding:24px;text-align:center}
 .full h1{margin:0}
 </style></head><body>
@@ -38,8 +41,8 @@ header,.row{flex-wrap:wrap;display:flex;gap:8px;align-items:center;margin:12px 0
 <main id="watch" hidden>
  <div id="stage"><div id="player"></div><button id="cover" hidden>Paused. Tap to resume</button></div>
  <div class="row"><button id="back10">−10s</button><input id="seek" type="range" min="0" value="0" aria-label="Seek"><button id="fwd10">+10s</button></div>
- <div class="row"><button id="pp">Pause</button><button id="keep"></button><span id="pos"></span></div>
- <h3 id="vtitle"></h3>
+ <div class="row"><button id="pp">Pause</button><span id="pos"></span></div>
+ <div class="item"><h3 id="vtitle"></h3><button id="keep" class="mark"></button></div>
 </main>
 
 <main id="settings" hidden>
@@ -51,7 +54,7 @@ header,.row{flex-wrap:wrap;display:flex;gap:8px;align-items:center;margin:12px 0
  <label>Opening pause (seconds)<input id="pause" type="number" min="0" max="60"></label>
  <label>One-time extension (seconds, up to 120)<input id="ext" type="number" min="0" max="120"></label>
  <button id="save" class="go">Save settings</button>
- <p id="status" role="status">Version 7</p>
+ <p id="status" role="status">Version 8</p>
 </main>
 
 <main id="week" hidden>
@@ -144,7 +147,10 @@ async function details(ids){
 function show(view){for(const v of['browse','watch','settings','week'])$(v).hidden=v!==view}
 let later=load('later',[]),nav=0;
 const saved=v=>later.some(x=>x.id===v.id);
-const label=v=>saved(v)?'Remove from watch later':'Watch later';
+function mark(b,v){
+ const on=saved(v);b.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg>';
+ b.setAttribute('aria-pressed',on);b.setAttribute('aria-label',on?'Remove from watch later':'Save to watch later');
+}
 function toggleLater(v){later=saved(v)?later.filter(x=>x.id!==v.id):[v,...later];store('later',later)}
 function showLater(){
  nav++;stop();show('browse');
@@ -160,7 +166,7 @@ function render(videos,heading,after){
   th.className='th';len.textContent=fmt(v.dur);th.append(img,len);
   t.append(v.title,s);b.append(th,t);b.onclick=()=>choose(v);
   const w=document.createElement('div'),k=document.createElement('button');
-  k.textContent=label(v);k.onclick=()=>{toggleLater(v);after?after():k.textContent=label(v)};
+  w.className='item';k.className='mark';mark(k,v);k.onclick=()=>{toggleLater(v);after?after():mark(k,v)};
   w.append(b,k);return w;
  }));
 }
@@ -201,7 +207,7 @@ function choose(v){
 }
 function play(v){
  if(!window.YT?.Player)return alert('The player is still loading. Try again.');
- nav++;stop();video=v;show('watch');$('keep').textContent=label(v);$('vtitle').textContent=v.title;$('pos').textContent=fmt(P[v.id]?.t||0)+' / '+fmt(v.dur);$('seek').max=v.dur;$('seek').value=P[v.id]?.t||0;
+ nav++;stop();video=v;show('watch');mark($('keep'),v);$('vtitle').textContent=v.title;$('pos').textContent=fmt(P[v.id]?.t||0)+' / '+fmt(v.dur);$('seek').max=v.dur;$('seek').value=P[v.id]?.t||0;
  const el=document.createElement('div');el.id='player';$('stage').prepend(el);
  player=new YT.Player(el,{videoId:v.id,playerVars:{playsinline:1,rel:0,controls:0,fs:0,disablekb:1,start:Math.floor(P[v.id]?.t||0)},events:{onStateChange:e=>{
   if(e.data===0){delete P[v.id];store('pos',P);home();return}
@@ -232,13 +238,13 @@ function save(){
  if(!S.set){S.now=n;S.set=!!(n.channels&&load('key',''));store('set',S);home()}
  else{S.next=JSON.stringify(n)===JSON.stringify(S.now)?null:n;S.from=today();store('set',S);openSettings();say('Saved. Changes start tomorrow.')}
 }
-const say=t=>$('status').textContent='Version 7. '+t;
+const say=t=>$('status').textContent='Version 8. '+t;
 $('save').onclick=()=>{
  try{save()}catch(e){say('This browser could not save: '+e.message)}
 };
 
 $('home').onclick=home;$('laterBtn').onclick=showLater;
-$('keep').onclick=()=>{if(video){toggleLater(video);$('keep').textContent=label(video)}};$('stats').onclick=()=>week();
+$('keep').onclick=()=>{if(video){toggleLater(video);mark($('keep'),video)}};$('stats').onclick=()=>week();
 $('clear').onclick=()=>{if(confirm('Delete all summary history?')){hist={};store('hist',hist);week()}};$('gear').onclick=openSettings;$('find').onclick=search;
 $('q').onkeydown=e=>{if(e.key==='Enter')search()};
 const toggle=()=>state()===1?player.pauseVideo():player?.playVideo?.();

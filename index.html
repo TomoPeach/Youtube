@@ -172,6 +172,8 @@ function openSettings(){
 }
 $('save').onclick=()=>{
  store('key',$('key').value.trim());
+ const missing=[['key','your API key'],['channels','at least one channel, such as @TED']].filter(([id])=>!$(id).value.trim()).map(x=>x[1]);
+ if(missing.length)return alert('Please add '+missing.join(' and ')+', then save again.');
  const n={channels:$('channels').value.trim(),limit:Math.max(1,+$('limit').value||30),pause:Math.min(60,Math.max(0,+$('pause').value||0)),ext:Math.min(120,Math.max(0,+$('ext').value||0))};
  if(!S.set){S.now=n;S.set=!!(n.channels&&load('key',''));store('set',S);home()}
  else{S.next=JSON.stringify(n)===JSON.stringify(S.now)?null:n;S.from=today();store('set',S);openSettings()}
